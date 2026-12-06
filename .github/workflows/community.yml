@@ -1,0 +1,87 @@
+name: Community CI
+
+# Nothing is deployed or released. Jobs run with read-only repository access.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  unit-tests:
+    name: Unit tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject.toml requires Python >= 3.10.
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-python v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run the test suite
+        run: |
+          python --version
+          python -m unittest discover -v
+      - name: Run the Community demo
+        run: sh examples/community-demo.sh
+
+  release-bundle:
+    name: Release bundle (build, verify, retain)
+    needs: [unit-tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-python v7.1.0; the bundle build needs 3.11+ and prefers 3.12.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Build, verify and record the bundle at the tested commit
+        run: |
+          out="$RUNNER_TEMP/ots-release-out"
+          mkdir "$out"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python tools/release_bundle.py build "$out/bundle" --ref "$GITHUB_SHA"
+          python tools/release_bundle.py verify "$out/bundle" > "$RUNNER_TEMP/verified.json"
+          test "$(jq -r .commit "$RUNNER_TEMP/verified.json")" = "$GITHUB_SHA"
+          digest=$(sha256sum "$out/bundle/manifest.json" | cut -d' ' -f1)
+          {
+            echo "commit=$GITHUB_SHA"
+            echo "manifest_sha256=$digest"
+            echo "run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } | tee "$out/release-record.txt" >> "$GITHUB_STEP_SUMMARY"
+      # actions/upload-artifact v7.0.2
+      - name: Retain the bundle and record
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ots-release-bundle-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ots-release-out
+          if-no-files-found: error
+          retention-days: 14

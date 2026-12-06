@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ots-cert"
+version = "0.1.0"
+description = "One-time signatures for raw artifact bytes"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Source = "https://github.com/ashsolei/ots-cert-community"
+
+[project.scripts]
+ots-cert = "otscert.cli:main"
+
+[tool.setuptools]
+packages = ["round4", "otscert"]
+include-package-data = false

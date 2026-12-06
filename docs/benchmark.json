@@ -1,0 +1,78 @@
+{
+  "implementation": "CPython",
+  "python": "3.12.3",
+  "machine": "x86_64",
+  "platform": "Linux-6.18.66+-x86_64-with-glibc2.39",
+  "openssl": "OpenSSL 3.0.13 30 Jan 2024",
+  "warmups_per_series": 3,
+  "message_bytes": {
+    "1024": {
+      "TREE_ANCHORED": {
+        "samples": 101,
+        "verify_median_ms": 0.28038,
+        "signature_bytes_min": 1760,
+        "signature_bytes_max": 1792
+      },
+      "TREE_EXPLICIT": {
+        "samples": 101,
+        "verify_median_ms": 0.269971,
+        "signature_bytes_min": 1792,
+        "signature_bytes_max": 1824
+      },
+      "ADJUSTED": {
+        "samples": 101,
+        "verify_median_ms": 0.286373,
+        "signature_bytes_min": 1696,
+        "signature_bytes_max": 1696
+      },
+      "SEARCH": {
+        "samples": 101,
+        "verify_median_ms": 0.594527,
+        "signature_bytes_min": 1696,
+        "signature_bytes_max": 1696,
+        "hypotheses_median": 13,
+        "hypotheses_max": 32
+      },
+      "HINT": {
+        "samples": 101,
+        "verify_median_ms": 0.285747,
+        "signature_bytes_min": 1697,
+        "signature_bytes_max": 1697
+      },
+      "EXPLICIT": {
+        "samples": 101,
+        "verify_median_ms": 0.287029,
+        "signature_bytes_min": 1728,
+        "signature_bytes_max": 1728
+      },
+      "PLAIN": {
+        "samples": 101,
+        "verify_median_ms": 0.289697,
+        "signature_bytes_min": 1696,
+        "signature_bytes_max": 1696
+      }
+    },
+    "65536": {
+      "ADJUSTED": {
+        "samples": 31,
+        "verify_median_ms": 0.314412,
+        "signature_bytes_min": 1696,
+        "signature_bytes_max": 1696
+      },
+      "SEARCH": {
+        "samples": 31,
+        "verify_median_ms": 1.088761,
+        "signature_bytes_min": 1696,
+        "signature_bytes_max": 1696,
+        "hypotheses_median": 15,
+        "hypotheses_max": 31
+      },
+      "HINT": {
+        "samples": 31,
+        "verify_median_ms": 0.319326,
+        "signature_bytes_min": 1697,
+        "signature_bytes_max": 1697
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+include LICENSE README.md CHANGELOG.md CONTRIBUTING.md SECURITY.md
+recursive-include docs *.md
+include docs/benchmark.json
+recursive-include tests *.py
+include tests/flat_vectors.json
+recursive-include examples *.py *.sh
+recursive-include tools *.cpp *.py *.sh
+
+global-exclude __pycache__ *.py[cod] *.db *.db-* *.sqlite* *.env .env .env.* *.bak *.orig *.rej *.swp *~
