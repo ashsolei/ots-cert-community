@@ -143,13 +143,13 @@ def build_requirements(source):
 
 def check_source_payload(source, unpacked):
     """Compare shipped source trees, ignoring setuptools' top-level metadata."""
-    roots = {"otscert", "round4", "tools", "examples", "deploy", "docs", "tests"}
+    roots = {"otscert", "round4", "tools", "examples", "deploy", "docs", "tests", "distribution"}
     top = {"pyproject.toml", "MANIFEST.in", "LICENSE", ".dockerignore"}
 
     def inventory(root):
         return {p.relative_to(root) for p in root.rglob("*") if p.is_file()
                 and (p.relative_to(root).parts[0] in roots or
-                     p.relative_to(root) == Path(".github/workflows/pilot.yml") or
+                     p.relative_to(root).parts[:2] == (".github", "workflows") or
                      (p.parent == root and (p.name in top or p.suffix == ".md")))}
 
     expected, actual = inventory(source), inventory(unpacked)

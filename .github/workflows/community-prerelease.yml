@@ -1,0 +1,151 @@
+name: Community prerelease
+
+# Publishes an experimental, non-latest prerelease of an existing semver tag.
+# It never creates a tag and runs only when started by hand: select the tag as
+# "Use workflow from" and type the same tag as the input. Community CI must
+# already have passed for that exact commit (see the gate job).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing semver tag, for example v0.1.0 (must be the selected ref)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-prerelease-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  gate:
+    name: Gate on the exact tag and a passed Community CI
+    if: github.repository == 'ashsolei/ots-cert-community'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    env:
+      OTS_REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+      OTS_TAG: ${{ inputs.tag }}
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Refuse unless this is a manual dispatch from the requested tag
+        run: python3 -m tools.release_guard
+      - name: Require a successful Community CI run for this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/community.yml/runs?head_sha=$GITHUB_SHA&per_page=100" |
+            jq -e --arg sha "$GITHUB_SHA" \
+              'any(.workflow_runs[]; .head_sha == $sha and .status == "completed" and .conclusion == "success")' \
+              > /dev/null ||
+            { echo "::error::No successful community.yml run for commit $GITHUB_SHA. Push the tag, wait for its CI run to pass, then dispatch again."; exit 1; }
+
+  publish:
+    name: Build, attest, verify and publish
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    env:
+      OTS_TAG: ${{ inputs.tag }}
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-python v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Build the bundle, checksums and provenance
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          release="$RUNNER_TEMP/ots-release"
+          echo "OTS_RELEASE_DIR=$release" >> "$GITHUB_ENV"
+          python tools/release_bundle.py build "$release" --ref "$GITHUB_SHA"
+          python -m tools.release_provenance prepare "$release" --ref "$GITHUB_REF" --run-id "$GITHUB_RUN_ID"
+      # actions/attest-build-provenance v4.2.2. Public-good Sigstore; no registry push.
+      - name: Attest the manifest, packages and provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-checksums: ${{ runner.temp }}/ots-release/SHA256SUMS
+          push-to-registry: false
+          show-summary: true
+      - name: Save the attestation next to the files
+        env:
+          ATTESTATION: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$ATTESTATION" "$OTS_RELEASE_DIR/attestation.sigstore.json"
+      # sigstore/cosign-installer v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - name: Verify the signed identity of this exact tag as an anonymous user would
+        run: |
+          set -euo pipefail
+          python -m tools.release_provenance verify "$OTS_RELEASE_DIR" --tag "$OTS_TAG"
+          python -m tools.release_provenance notes "$OTS_RELEASE_DIR" > "$RUNNER_TEMP/release-notes.md"
+      - name: Publish through a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases() {
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -s --arg tag "$OTS_TAG" '[.[][] | select(.tag_name == $tag)]'
+          }
+          # A published release is final. Only resume a draft created by this
+          # workflow for the same commit, never replace an operator's draft.
+          current=$(releases)
+          if jq -e 'any(.[]; .draft == false)' <<< "$current" > /dev/null; then
+            echo "$OTS_TAG is already published; verify the public assets without changing it."
+            exit 0
+          fi
+          marker="<!-- ots-cert-ci:$GITHUB_SHA -->"
+          if jq -e 'length == 0' <<< "$current" > /dev/null; then
+            printf '\n%s\n' "$marker" >> "$RUNNER_TEMP/release-notes.md"
+            gh release create "$OTS_TAG" --draft --verify-tag --prerelease --latest=false \
+              --title "ots-cert $OTS_TAG (experimentell förhandsutgåva)" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            jq -e --arg m "$marker" 'length == 1 and .[0].draft and (.[0].body | contains($m))' \
+              <<< "$current" > /dev/null || { echo "::error::Existing draft is not owned by this workflow"; exit 1; }
+          fi
+          gh release upload "$OTS_TAG" "$OTS_RELEASE_DIR"/* --clobber
+          draft=$(releases)
+          digests=$(cd "$OTS_RELEASE_DIR" && sha256sum -- * | jq -Rn '[inputs | split("  ") | {key:.[1],value:("sha256:"+.[0])}] | from_entries')
+          jq -e --argjson digests "$digests" \
+            'length == 1 and .[0].draft and (.[0].assets | all(.state == "uploaded") and (map({key:.name,value:.digest}) | from_entries) == $digests)' \
+            <<< "$draft" > /dev/null
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$(jq -r '.[0].id' <<< "$draft")" -F draft=false > /dev/null
+      - name: Verify the publicly downloadable files without credentials
+        run: |
+          set -euo pipefail
+          public="$RUNNER_TEMP/anonymous-download"
+          mkdir "$public"
+          for path in "$OTS_RELEASE_DIR"/*; do
+            asset=${path##*/}
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 3 --max-time 120 \
+              "https://github.com/ashsolei/ots-cert-community/releases/download/$OTS_TAG/$asset" -o "$public/$asset"
+          done
+          python -m tools.release_provenance verify "$public" --tag "$OTS_TAG"

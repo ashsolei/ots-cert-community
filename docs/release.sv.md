@@ -25,3 +25,36 @@ python3 tools/release_bundle.py verify ./ots-release --manifest-sha256 "$MANIFES
 
 ## Kontroll på GitHub
 Arbetsflödet `Community CI` (`.github/workflows/community.yml`) kör testerna på Python 3.10–3.14 vid grenpush, taggpush av formen `v*`, pull request eller manuell start. När de lyckas bygger det paketen och verifierar manifestet mot körningens commit. Artefakten heter `ots-release-bundle-<commit>-attempt-<n>` och innehåller `bundle/` och `release-record.txt`. Jämför commit-ID och manifestets SHA-256 med körningens sammanfattning och kör `verify` enligt ovan. Arbetsflödet publicerar ingen release och signerar ingenting.
+
+## Experimentell förhandsutgåva
+Arbetsflödet `Community prerelease` (`.github/workflows/community-prerelease.yml`) publicerar en förhandsutgåva av en **redan befintlig** semver-tagg. Det startas bara manuellt, skapar aldrig taggen, märker utgåvan som förhandsutgåva och inte som senaste, och laddar inte upp något till ett paketregister. `Community CI` ovan är fortfarande skrivskyddat; bara förhandsarbetsflödet har skrivrättigheter, och bara de tre som publiceringen behöver (`contents`, `id-token`, `attestations`).
+
+För den som publicerar:
+
+1. Taggen ska heta `v` plus paketets version, till exempel `v0.1.0` för `0.1.0`. Pusha taggen och vänta tills `Community CI` har lyckats för just den commiten (taggpushen startar den, och en lyckad körning av samma commit på en gren räknas också).
+2. Starta `Community prerelease` med taggen som "Use workflow from" och samma tagg som indata. Första jobbet vägrar annars och kontrollerar att en lyckad `community.yml`-körning finns för exakt den commiten.
+3. Andra jobbet bygger och testar paketen, skriver `SHA256SUMS` och `release-provenance.json`, signerar dem med `actions/attest-build-provenance` (publik Sigstore) och verifierar signaturen med `cosign` mot taggens exakta arbetsflödesidentitet innan något publiceras.
+4. Utgåvan skapas som **utkast**. Filnamn och SHA-256 jämförs med GitHubs uppladdade tillgångar innan utkastet publiceras. En omkörning kan fortsätta ett eget märkt utkast för samma commit, men ändrar inte en redan publicerad utgåva eller en annan utgivares utkast. Slutligen hämtas tillgångarna utan inloggning och verifieras på nytt mot taggens utgivaridentitet.
+
+## Verifiera en hämtad förhandsutgåva utan konto
+Hämta alla filer från utgåvan till en katalog (de är inte nästlade): `manifest.json`, källpaketet, wheelen, `SHA256SUMS`, `release-provenance.json` och `attestation.sigstore.json`. Hasharna kontrolleras med `sha256sum -c SHA256SUMS` i katalogen. Det binder filerna till varandra men visar inte vem som gjorde dem.
+
+Utgivaren kontrolleras mot den publika transparensloggen med `cosign` 3, utan GitHub-konto och utan token. Hämta källträdet för samma tagg från utgåvasidan (verktyget finns i trädet) och kör, med `v0.1.0` utbytt mot taggen du hämtade:
+
+```sh
+python3 -m tools.release_provenance verify ./release --tag v0.1.0
+```
+
+Kommandot kontrollerar hash, att taggen är paketets version och att varje fil ingår i attesten från arbetsflödet `ashsolei/ots-cert-community` på **exakt den taggen**, för manifestets commit. Utan `--tag` kräver det `--hashes-only`, som bara kontrollerar hash och bindningar och skriver att utgivaren inte är kontrollerad. Samma kontroll för en fil med `cosign` direkt:
+
+```sh
+cosign verify-blob-attestation \
+  --bundle attestation.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/ashsolei/ots-cert-community/.github/workflows/community-prerelease.yml@refs/tags/v0.1.0 \
+  --certificate-github-workflow-sha "$COMMIT" \
+  --type https://slsa.dev/provenance/v1 \
+  manifest.json
+```
+
+`COMMIT` är manifestets `commit`. Upprepa för varje fil i `SHA256SUMS`. En attest från en annan tagg, en gren eller ett annat repo godkänns inte. Attesten säger vilken arbetsflödeskörning som gjorde filerna, inte att koden är granskad eller att signaturkonstruktionen är lämplig för produktion: den är experimentell.
