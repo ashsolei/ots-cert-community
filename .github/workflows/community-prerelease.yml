@@ -31,7 +31,7 @@ jobs:
   gate:
     name: Gate on the exact tag and a passed Community CI
     if: github.repository == 'ashsolei/ots-cert-community'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       actions: read
@@ -60,7 +60,7 @@ jobs:
   publish:
     name: Build, attest, verify and publish
     needs: gate
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       attestations: write
